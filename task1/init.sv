@@ -33,7 +33,7 @@ module init(
 
     // state transition logic
     always_comb begin
-        unique case (currState)
+        case (currState)
 
             // wait for en input in READY state
             READY: begin
@@ -47,48 +47,64 @@ module init(
                 else nextState = INITIALISING;
             end
 
-            // reset also starts to initialise
+            // stops initialising and gets ready
             RESET: begin
-                nextState = INITIALISING;
+                nextState = READY;
             end
+
+            default: nextState = READY;
         endcase
     end
 
     // counter logic
     always_ff @(posedge clk) begin
-        unique case (currState)
-            READY: i <= 0;
-            INITIALISING: i <= i + 1;
-            RESET: i <= 0;
-        endcase
+        if (!rst_n) begin
+            i <= 8'd0;
+        end else begin
+            unique case (currState)
+                READY:        i <= 8'd0;
+                INITIALISING: i <= i + 8'd1;
+                RESET:        i <= 8'd0;
+                default:      i <= 8'd0;
+            endcase
+        end
     end
 
     // output logic
     always_comb begin
-        unique case (currState)
+        // default
+        rdy    = 1'b0;
+        addr   = 8'b0; // value does not matter
+        wrdata = 8'b0; // value does not matter
+        wren   = 1'b0;
+
+        case (currState)
 
             // assert rdy
             READY: begin
-                rdy = 1'b1;
-                addr = 8'bxxxxxxxx;
-                wrdata = 8'bxxxxxxxx;
-                wren = 1'b0;
+                rdy    = 1'b1;
+                wren   = 1'b0;
             end
 
             // deassert rdy, write to memory
             INITIALISING: begin
-                rdy = 1'b0;
-                addr = i;
+                rdy    = 1'b0;
+                addr   = i;
                 wrdata = i;
-                wren = 1'b1;
+                wren   = 1'b1;
             end
 
             // deassert rdy
             RESET: begin
-                rdy = 1'b0;
-                addr = 8'bxxxxxxxx;
-                wrdata = 8'bxxxxxxxx;
-                wren = 1'b0;
+                rdy    = 1'b0;
+                wren   = 1'b0;
+            end
+
+            default: begin
+                rdy    = 1'b0;
+                addr   = 8'b0; // value does not matter
+                wrdata = 8'b0; // value does not matter
+                wren   = 1'b0;
             end
         endcase
     end
