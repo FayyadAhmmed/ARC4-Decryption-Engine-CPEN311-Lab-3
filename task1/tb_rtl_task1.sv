@@ -1,9 +1,14 @@
+// Testbench to test task1 rtl
+
 `timescale 1ps / 1ps
 
 module tb_rtl_task1();
 
-    // dut signals
-    logic clk;
+    // error signal
+    logic err;
+
+    // DUT signals
+    logic       clk;
     logic [3:0] KEY;
     logic [9:0] SW;
     logic [6:0] HEX0;
@@ -14,8 +19,8 @@ module tb_rtl_task1();
     logic [6:0] HEX5;
     logic [9:0] LEDR;
 
-    // instantiate dut
-    task1 dut (
+    // instantiate DUT
+    task1 DUT (
         .CLOCK_50 (clk),
         .KEY      (KEY),
         .SW       (SW),
@@ -36,35 +41,41 @@ module tb_rtl_task1();
 
     // test
     initial begin
-        // reset
+        // begin test
+        err = 1'b0;
+        KEY = 4'b1111;
+        SW  = 10'b0000000000;
+        $display("[%0t] Testing task1", $time);
+        @(posedge clk);
+
+        // hold reset for 5 cycles
         KEY[3] = 1'b0;
         $display("[%0t] Resetting", $time);
         repeat (5) @(posedge clk);
         KEY[3] = 1'b1;
 
-        // wait for initialisation to finish
-        repeat (5) @(posedge clk);
-
         // wait until rdy asserted
-        wait (dut.rdy == 1'b1);
-        repeat (5) @(posedge clk);
+        wait (LEDR[0] == 1'b1);
         $display("[%0t] Resetting done. Checking memory contents.", $time);
 
+        // check memory contents
         for (int i = 0; i < 256; i++) begin
-            assert (dut.s.altsyncram_component.m_default.altsyncram_inst.mem_data[i] == i)
-            else $fatal("[%0t] Memory content incorrect. addr=%0d, data=%d, expected=%0d",
-                $time, i, dut.s.altsyncram_component.m_default.altsyncram_inst.mem_data[i], i);
+            if (DUT.s.altsyncram_component.m_default.altsyncram_inst.mem_data[i] != i) begin
+                err = 1'b1;
+                $display("[%0t] Error: Memory content incorrect. addr = %0d, data = %0d, expected = %0d",
+                    $time, i, DUT.s.altsyncram_component.m_default.altsyncram_inst.mem_data[i], i);
+                $stop;
+            end
         end
 
-        $display("[%0t] TEST PASSED", $time);
-
-        // visually inspect reset behaviour on waveform
-        KEY[3] = 1'b0;
-        repeat (5) @(posedge clk);
-        KEY[3] = 1'b1;
-        repeat (5) @(posedge clk);
-
-        $stop;
+        // tests complete
+        if (err != 1'b0) begin
+            $display("\n[%0t] Test complete. There were failing tests.", $time);
+            $stop;
+        end else begin
+            $display("\n[%0t] Test complete. All tests passed.", $time);
+            $stop;
+        end
     end
 
 
