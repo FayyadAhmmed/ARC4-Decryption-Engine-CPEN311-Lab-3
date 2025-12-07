@@ -1,9 +1,14 @@
+// Testbench to test task2 rtl
+
 `timescale 1ps / 1ps
 
 module tb_rtl_task2();
 
-    // dut signals
-    logic clk;
+    // error signal
+    logic err;
+
+    // DUT signals
+    logic       clk;
     logic [3:0] KEY;
     logic [9:0] SW;
     logic [6:0] HEX0;
@@ -14,8 +19,11 @@ module tb_rtl_task2();
     logic [6:0] HEX5;
     logic [9:0] LEDR;
 
-    // instantiate dut
-    task2 dut (
+    // key
+    logic [23:0] key;
+
+    // instantiate DUT
+    task2 DUT (
         .CLOCK_50 (clk),
         .KEY      (KEY),
         .SW       (SW),
@@ -34,20 +42,26 @@ module tb_rtl_task2();
         forever #10 clk = !clk;
     end
 
-    // initialisation variables
-    logic [23:0] key;
-    logic [7:0] j;
-    int imod3;
-    logic [7:0] tmp;
-    logic [7:0] key_byte;
+    // --------------------------------------------------------------------------------------------
+    // calculate expected s_mem after running ksa
+    logic [7:0] expected_s_mem [256];
 
-    // expected RAM at the end of test with key 00033c
-    logic [7:0] expected [256];
+    // required variables
+    logic [7:0] j;
+    int         imod3;
+    logic [7:0] key_byte;
+    logic [7:0] tmp;
+
     initial begin
+        // set key
         key = 24'h311;
+
+        // run init
         for (int i = 0; i < 256; i = i + 1) begin
-            expected[i] = i;
+            expected_s_mem[i] = i;
         end
+
+        // run ksa
         j = 8'd0;
         for (int i = 0; i < 256; i = i + 1) begin
             imod3 = i % 3;
@@ -57,37 +71,54 @@ module tb_rtl_task2();
                 2'd0: key_byte = key[23:16];
                 default: key_byte = 8'd0;
             endcase
-            j = (j + expected[i] + key_byte) & 8'hFF;
-            tmp = expected[i];
-            expected[i] = expected[j];
-            expected[j] = tmp;
+            j = (j + expected_s_mem[i] + key_byte) & 8'hFF;
+            tmp = expected_s_mem[i];
+            expected_s_mem[i] = expected_s_mem[j];
+            expected_s_mem[j] = tmp;
         end
     end
+    // --------------------------------------------------------------------------------------------
 
     // test
     initial begin
+        // begin test
+        err = 1'b0;
+        KEY = 4'b1111;
+        SW  = 10'b0000000000;
+        $display("[%0t] Testing task2", $time);
+        @(posedge clk);
+
         // set key
         SW = 10'h311;
 
-        // reset
+        // hold reset for 5 cycles
         KEY[3] = 1'b0;
-        $display("[%0t] Testing KSA", $time);
+        $display("[%0t] Resetting", $time);
         repeat (5) @(posedge clk);
         KEY[3] = 1'b1;
 
-        // wait until ksa is complete
+        // wait until rdy asserted
         wait (LEDR[0] == 1'b1);
-        repeat (5) @(posedge clk);
-        $display("[%0t] Done testing KSA. Checking memory contents.", $time);
+        $display("[%0t] Resetting done. Checking memory contents.", $time);
 
+        // check memory contents
         for (int i = 0; i < 256; i++) begin
-            assert (dut.s.altsyncram_component.m_default.altsyncram_inst.mem_data[i] == expected[i])
-            else $fatal("[%0t] Memory content incorrect. addr=%0d, data=%d, expected=%0d",
-                $time, i, dut.s.altsyncram_component.m_default.altsyncram_inst.mem_data[i], expected[i]);
+            if (DUT.s.altsyncram_component.m_default.altsyncram_inst.mem_data[i] != expected_s_mem[i]) begin
+                err = 1'b1;
+                $display("[%0t] Error: Memory content incorrect. addr = %0d, data = %0d, expected = %0d",
+                    $time, i, DUT.s.altsyncram_component.m_default.altsyncram_inst.mem_data[i], expected_s_mem[i]);
+                $stop;
+            end
         end
 
-        $display("[%0t] TEST PASSED", $time);
-        $stop;
+        // tests complete
+        if (err != 1'b0) begin
+            $display("\n[%0t] Test complete. There were failing tests.", $time);
+            $stop;
+        end else begin
+            $display("\n[%0t] Test complete. All tests passed.", $time);
+            $stop;
+        end
     end
 
 endmodule: tb_rtl_task2
