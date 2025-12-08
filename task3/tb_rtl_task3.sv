@@ -1,9 +1,14 @@
+// Testbench to test task3 rtl
+
 `timescale 1ps / 1ps
 
 module tb_rtl_task3();
 
-    // dut signals
-    logic clk;
+    // error signal
+    logic err;
+
+    // DUT signals
+    logic       clk;
     logic [3:0] KEY;
     logic [9:0] SW;
     logic [6:0] HEX0;
@@ -14,21 +19,8 @@ module tb_rtl_task3();
     logic [6:0] HEX5;
     logic [9:0] LEDR;
 
-    // ciphertext array
-    logic [7:0] ct [256];
-
-    // expected plaintext calculation arrays and variables
-    logic [7:0] s [256];
-    logic [7:0] pt [256];
-    logic [7:0] j;
-    int imod3;
-    logic [7:0] tmp;
-    logic [7:0] key_byte;
-    logic [7:0] length;
-    logic [7:0] i_pt, j_pt;
-
-    // instantiate dut
-    task3 dut (
+    // instantiate DUT
+    task3 DUT (
         .CLOCK_50 (clk),
         .KEY      (KEY),
         .SW       (SW),
@@ -47,26 +39,49 @@ module tb_rtl_task3();
         forever #10 clk = !clk;
     end
 
+    // set test key
+    logic [23:0] key;
+    assign key = 24'h000018;
+
+    // test cyphertext
+    logic [7:0] ct [256];
+
+    // expected_pt calculation variables
+    logic [7:0] temporary_s_mem [256];
+    logic [7:0] expected_pt_mem [256];
+    logic [7:0] j;        // ksa
+    int         imod3;    // ksa
+    logic [7:0] key_byte; // ksa
+    logic [7:0] tmp;      // ksa
+    logic [7:0] prga_i, prga_j, length;  // prga
+
     // test
     initial begin
-        #10; // delay to avoid interferance with altsyncram initial block
-        // set ciphertext memory
+        // read test cyphertext
         $readmemh("test2.memh", ct);
-        #10;
-        dut.ct.altsyncram_component.m_default.altsyncram_inst.mem_data = ct;
-        #10;
+
+        // load cyphertext
+        #10; // delay to avoid interfering with altsyncram initial block
+        for (int i = 0; i < 256; i = i + 1) begin
+            DUT.ct.altsyncram_component.m_default.altsyncram_inst.mem_data[i] = ct[i];
+        end
+
+        // begin test
+        err = 1'b0;
+        KEY = 4'b1111;
+        SW  = 10'b0000000000;
+        $display("[%0t] Testing task3", $time);
+        @(posedge clk);
 
         // set key
-        SW = 10'h18;
+        SW = 10'h018;
 
-        // reset
-        KEY[3] = 1'b0;
-        $display("[%0t] Testing ARC4", $time);
-        repeat (5) @(posedge clk);
-        //-----------------------------------------------------------------------------------
+        // --------------------------------------------------------------------------------------------
+        // calculate expected_pt after running prga
+
         // run init
         for (int i = 0; i < 256; i = i + 1) begin
-            s[i] = i;
+            temporary_s_mem[i] = i;
         end
 
         // run ksa
@@ -74,46 +89,60 @@ module tb_rtl_task3();
         for (int i = 0; i < 256; i = i + 1) begin
             imod3 = i % 3;
             case (imod3)
-                2'd2: key_byte = 8'h18;
-                2'd1: key_byte = 8'h0;
-                2'd0: key_byte = 8'h0;
+                2'd2: key_byte = key[7:0];
+                2'd1: key_byte = key[15:8];
+                2'd0: key_byte = key[23:16];
                 default: key_byte = 8'd0;
             endcase
-            j = (j + s[i] + key_byte) & 8'hFF;
-            tmp = s[i];
-            s[i] = s[j];
-            s[j] = tmp;
+            j = (j + temporary_s_mem[i] + key_byte) & 8'hFF;
+            tmp = temporary_s_mem[i];
+            temporary_s_mem[i] = temporary_s_mem[j];
+            temporary_s_mem[j] = tmp;
         end
 
-        // compute plaintext
-        i_pt = 8'd0;
-        j_pt = 8'd0;
+        // run prga
+        prga_i = 8'd0;
+        prga_j = 8'd0;
         length = ct[0];
-        pt[0] = length;
         for (int k = 1; k <= length; k = k + 1) begin
-            i_pt = (i_pt + 1) & 8'hFF;
-            j_pt = (j_pt + s[i_pt]) & 8'hFF;
-            tmp = s[i_pt];
-            s[i_pt] = s[j_pt];
-            s[j_pt] = tmp;
-            pt[k] = s[(s[i_pt] + s[j_pt]) & 8'hFF] ^ ct[k];
+            prga_i = (prga_i + 8'd1) & 8'hFF;
+            prga_j = (prga_j + temporary_s_mem[prga_i]) & 8'hFF;
+            tmp = temporary_s_mem[prga_i];
+            temporary_s_mem[prga_i] = temporary_s_mem[prga_j];
+            temporary_s_mem[prga_j] = tmp;
+            expected_pt_mem[k] = temporary_s_mem[(temporary_s_mem[prga_i] + temporary_s_mem[prga_j]) & 8'hFF] ^ ct[k];
         end
-        //-----------------------------------------------------------------------------------
+        expected_pt_mem[0] = length;
+        // --------------------------------------------------------------------------------------------
+
+        // hold reset for 5 cycles
+        KEY[3] = 1'b0;
+        $display("[%0t] Resetting", $time);
+        repeat (5) @(posedge clk);
         KEY[3] = 1'b1;
 
-        // wait until arc4 is complete
+        // wait until rdy asserted
         wait (LEDR[0] == 1'b1);
-        repeat (5) @(posedge clk);
-        $display("[%0t] Done testing ARC4. Checking plaintext memory contents.", $time);
+        $display("[%0t] Resetting done. Checking memory contents.", $time);
 
-        for (int i = 0; i <= length; i++) begin
-            assert (dut.pt.altsyncram_component.m_default.altsyncram_inst.mem_data[i] == pt[i])
-            else $fatal("[%0t] Memory content incorrect. addr=%0d, data=%d, expected=%0d",
-                $time, i, dut.pt.altsyncram_component.m_default.altsyncram_inst.mem_data[i], pt[i]);
+        // check memory contents
+        for (int i = 0; i < length; i++) begin
+            if (DUT.pt.altsyncram_component.m_default.altsyncram_inst.mem_data[i] != expected_pt_mem[i]) begin
+                err = 1'b1;
+                $display("[%0t] Error: Memory content incorrect. addr = %0d, data = %0d, expected = %0d",
+                    $time, i, DUT.pt.altsyncram_component.m_default.altsyncram_inst.mem_data[i], expected_pt_mem[i]);
+                $stop;
+            end
         end
 
-        $display("[%0t] TEST PASSED", $time);
-        $stop;
+        // tests complete
+        if (err != 1'b0) begin
+            $display("\n[%0t] Test complete. There were failing tests.", $time);
+            $stop;
+        end else begin
+            $display("\n[%0t] Test complete. All tests passed.", $time);
+            $stop;
+        end
     end
 
 endmodule: tb_rtl_task3

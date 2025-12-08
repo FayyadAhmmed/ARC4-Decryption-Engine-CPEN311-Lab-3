@@ -1,26 +1,31 @@
+// Testbench to test prga rtl
+
 `timescale 1ps / 1ps
 
 module tb_rtl_prga();
 
+    // error signal
+    logic err;
+
     // DUT signals
-    logic clk;
-    logic rst_n;
-    logic en;
-    logic rdy;
+    logic        clk;
+    logic        rst_n;
+    logic        en;
+    logic        rdy;
     logic [23:0] key;
 
-    logic [7:0] s_addr;
-    logic [7:0] s_rddata;
-    logic [7:0] s_wrdata;
-    logic s_wren;
+    logic [7:0]  s_addr;
+    logic [7:0]  s_rddata;
+    logic [7:0]  s_wrdata;
+    logic        s_wren;
 
-    logic [7:0] ct_addr;
-    logic [7:0] ct_rddata;
+    logic [7:0]  ct_addr;
+    logic [7:0]  ct_rddata;
 
-    logic [7:0] pt_addr;
-    logic [7:0] pt_rddata;
-    logic [7:0] pt_wrdata;
-    logic pt_wren;
+    logic [7:0]  pt_addr;
+    logic [7:0]  pt_rddata;
+    logic [7:0]  pt_wrdata;
+    logic        pt_wren;
 
     // instantiate DUT
     prga DUT (
@@ -50,99 +55,93 @@ module tb_rtl_prga();
         forever #10 clk = !clk;
     end
 
-    // RAM initialisation variables
-    logic [7:0] j;
-    int imod3;
-    logic [7:0] tmp;
-    logic [7:0] key_byte;
-    logic RAM_init;
-    logic [7:0] wrdata_init;
-    logic [7:0] addr_init;
-    logic wren_init;
-    // select which memory to init: 0 = s_mem, 1 = ct_mem, 2 = pt_mem
-    logic [1:0] init_sel;
+    // set keys
+    logic [23:0] key1, key2;
+    assign key1 = 24'h1e4600;
+    assign key2 = 24'h000018;
 
-    // test variables
-    logic [7:0] s_local [256];
-    logic [7:0] i_reg, j_reg, k_reg, length;
-    logic [7:0] pad_index;
-    logic [7:0] pad;
-    logic [7:0] length_local;
-    int write_len;
-    int ct_select;
+    // s_mem init signals
+    logic       init;
+    logic [7:0] init_addr;
+    logic [7:0] init_wrdata;
+    logic       init_wren;
 
-    // RAMs
+    // s_mem model
     logic [7:0] s_mem [256];
-    logic [7:0] ct_mem [256];
-    logic [7:0] pt_mem [256];
+    always_ff @(posedge clk) begin
+        if (init) begin
+            if (init_wren) s_mem[init_addr] <= init_wrdata;
+        end else begin
+            if (s_wren) s_mem[s_addr] <= s_wrdata;
+        end
+        s_rddata <= s_mem[s_addr];
+    end
 
-    // ciphertext arrays
+    // pt_mem model
+    logic [7:0] pt_mem [256];
+    always_ff @(posedge clk) begin
+        if (pt_wren) pt_mem[pt_addr] <= pt_wrdata;
+        pt_rddata <= pt_mem[pt_addr];
+    end
+
+    // ct_mem model
+    logic [7:0] ct_mem [256];
+    always_ff @(posedge clk) begin
+        ct_rddata <= ct_mem[ct_addr];
+    end
+
+    // test cyphertexts
     logic [7:0] ct1 [256];
     logic [7:0] ct2 [256];
 
-    // RAM model
-    always_ff @(posedge clk) begin
-        // initialisation
-        if (RAM_init) begin
-            if (wren_init) begin
-                case (init_sel)
-                    2'd0: s_mem[addr_init] <= wrdata_init;
-                    2'd1: ct_mem[addr_init] <= wrdata_init;
-                    2'd2: pt_mem[addr_init] <= wrdata_init;
-                    default: ;
-                endcase
-            end
-            s_rddata <= s_mem[addr_init];
-            ct_rddata <= ct_mem[addr_init];
-            pt_rddata <= pt_mem[addr_init];
-        end else begin
-            // DUT writes
-            if (s_wren) s_mem[s_addr] <= s_wrdata;
-            if (pt_wren) pt_mem[pt_addr] <= pt_wrdata;
-
-            // DUT reads
-            s_rddata <= s_mem[s_addr];
-            ct_rddata <= ct_mem[ct_addr];
-            pt_rddata <= pt_mem[pt_addr];
-        end
-    end
-
-    // expected s after KSA
-    logic [7:0] expected_s [256];
-    // expected plaintext memory
-    logic [7:0] expected_pt [256];
-
-    initial begin
-        // fill in ciphertext for ct1
-        $readmemh("test1.memh", ct1);
-        // fill in ciphertext for ct2
-        $readmemh("test2.memh", ct2);
-    end
+    // expected_pt calculation variables
+    logic [7:0] temporary_s_mem [256];
+    logic [7:0] expected_pt_mem [256];
+    logic [7:0] j;        // ksa
+    int         imod3;    // ksa
+    logic [7:0] key_byte; // ksa
+    logic [7:0] tmp;      // ksa
+    logic [7:0] prga_i, prga_j, length;  // prga
 
     // test
     initial begin
-        for (int attempt = 1; attempt <= 2; attempt = attempt + 1) begin
-            $display("\n[%0t] Testing prga, attempt %0d:", $time, attempt);
+        // read test cyphertexts
+        $readmemh("test1.memh", ct1);
+        $readmemh("test2.memh", ct2);
 
-            // select key and ciphertext
-            if (attempt == 1) begin
-                ct_select = 1;
-                key = 24'h1E4600;
-            end else begin
-                ct_select = 2;
-                key = 24'h000018;
-            end
+        // begin test
+        err   = 1'b0;
+        rst_n = 1'b1;
+        en    = 1'b0;
+        $display("[%0t] Testing prga", $time);
+        @(posedge clk);
 
-            // reset
-            rst_n = 1'b0;
-            en    = 1'b0;
-            $display("[%0t] Resetting RAMs", $time);
-            repeat (5) @(posedge clk);
-            //----------------------------------------------------------------------------------
-            // perform init and ksa, store it in expected_s
+        for (int test = 1; test <= 2; test++) begin
+            $display("\n[%0t] Testing prga, test #%0d:", $time, test);
+
+            // select key and cyphertext
+            case (test)
+                1: begin
+                    key = key1;
+                    ct_mem = ct1;
+                end
+                2: begin
+                    key = key2;
+                    ct_mem = ct2;
+                end
+
+                default: ;
+            endcase
+
+            // --------------------------------------------------------------------------------------------
+            // calculate expected_pt after running prga
+
+            // run init
             for (int i = 0; i < 256; i = i + 1) begin
-                expected_s[i] = i;
+                temporary_s_mem[i] = i;
             end
+
+            // run ksa
             j = 8'd0;
             for (int i = 0; i < 256; i = i + 1) begin
                 imod3 = i % 3;
@@ -152,121 +151,118 @@ module tb_rtl_prga();
                     2'd0: key_byte = key[23:16];
                     default: key_byte = 8'd0;
                 endcase
-                j = (j + expected_s[i] + key_byte) & 8'hFF;
-                tmp = expected_s[i];
-                expected_s[i] = expected_s[j];
-                expected_s[j] = tmp;
+                j = (j + temporary_s_mem[i] + key_byte) & 8'hFF;
+                tmp = temporary_s_mem[i];
+                temporary_s_mem[i] = temporary_s_mem[j];
+                temporary_s_mem[j] = tmp;
             end
 
-            // initialize s_mem with expected_s
-            RAM_init = 1'b1;
-            wren_init = 1'b0;
-            init_sel = 2'd0;
-            repeat (1) @(posedge clk);
-            for (int i = 0; i < 256; i = i + 1) begin
-                wrdata_init = expected_s[i];
-                addr_init = i;
-                wren_init = 1'b1;
+            // initialise s_mem with temporary_s_mem (after running init and ksa)
+            $display("[%0t] Initialising s_mem", $time);
+            init = 1'b1;
+            for (int i = 0; i < 256; i++) begin
+                init_wrdata = temporary_s_mem[i];
+                init_addr   = i;
+                init_wren   = 1'b1;
                 @(posedge clk);
             end
-            wren_init = 1'b0;
-            @(posedge clk);
+            init = 1'b0;
 
-            // initialize ct_mem with selected ciphertext (ct1 or ct2)
-            init_sel = 2'd1;
-            if (ct_select == 1) begin
-                // write ct1 into ct_mem
-                write_len = ct1[0];
-                for (int i = 0; i <= write_len; i = i + 1) begin
-                    wrdata_init = ct1[i];
-                    addr_init = i;
-                    wren_init = 1'b1;
-                    @(posedge clk);
-                end
-            end else begin
-                // write ct2 into ct_mem
-                write_len = ct2[0];
-                for (int i = 0; i <= write_len; i = i + 1) begin
-                    wrdata_init = ct2[i];
-                    addr_init = i;
-                    wren_init = 1'b1;
-                    @(posedge clk);
-                end
-            end
-            wren_init = 1'b0;
-            @(posedge clk);
-
-            // compute plaintext and save to expected_pt
-            for (int i = 0; i < 256; i = i + 1) begin
-                s_local[i] = expected_s[i];
-            end
-            i_reg = 8'd0;
-            j_reg = 8'd0;
-            k_reg = 8'd1;
+            // run prga
+            prga_i = 8'd0;
+            prga_j = 8'd0;
             length = ct_mem[0];
             for (int k = 1; k <= length; k = k + 1) begin
-                i_reg = (i_reg + 8'd1) & 8'hFF;
-                j_reg = (j_reg + s_local[i_reg]) & 8'hFF;
-                tmp = s_local[i_reg];
-                s_local[i_reg] = s_local[j_reg];
-                s_local[j_reg] = tmp;
-                pad_index = (s_local[i_reg] + s_local[j_reg]) & 8'hFF;
-                pad = s_local[pad_index];
-                expected_pt[k] = pad ^ ct_mem[k];
+                prga_i = (prga_i + 8'd1) & 8'hFF;
+                prga_j = (prga_j + temporary_s_mem[prga_i]) & 8'hFF;
+                tmp = temporary_s_mem[prga_i];
+                temporary_s_mem[prga_i] = temporary_s_mem[prga_j];
+                temporary_s_mem[prga_j] = tmp;
+                expected_pt_mem[k] = temporary_s_mem[(temporary_s_mem[prga_i] + temporary_s_mem[prga_j]) & 8'hFF] ^ ct_mem[k];
             end
-            expected_pt[0] = length;
+            expected_pt_mem[0] = length;
+            // --------------------------------------------------------------------------------------------
 
-            // hand over RAM controls to DUT
-            RAM_init = 1'b0;
-            //-------------------------------------------------------------------------------------------
+            // hold reset for 5 cycles
+            rst_n = 1'b0;
+            $display("[%0t] Resetting", $time);
+            repeat (5) @(posedge clk);
             rst_n = 1'b1;
 
-            // wait for DUT to assert ready
+            // wait until rdy asserted
             wait (rdy == 1'b1);
             $display("[%0t] DUT ready after reset", $time);
+
+            // check if rdy holds after 5 cycles
             repeat (5) @(posedge clk);
-            assert (rdy == 1'b1)
-            else $fatal("Test failed. rdy does not hold 5 cycles after reset.");
+            if (rdy != 1'b1) begin
+                err = 1'b1;
+                $display("[%0t] Error: rdy does not hold 5 cycles after reset.", $time);
+                $stop;
+            end
 
-            // $stop;
-
-            // start prga
+            // start prga (hold en for one cycle)
             en = 1'b1;
             $display("[%0t] Starting prga (asserted en)", $time);
             @(posedge clk);
             en = 1'b0;
 
-            // wait until writes complete (rdy is asserted)
-            repeat (5) @(posedge clk); // avoid conflict with initial rdy signal
+            // wait for one cycle, then wait until prga completes
+            @(posedge clk);
+            $display("prga running...");
             wait (rdy == 1'b1);
 
-            $display("[%0t] PRGA writes complete, verifying pt memory", $time);
-
-            // verify pt_mem matches expected_pt
-            length_local = pt_mem[8'd0]; // DUT should have written length to pt[0]
-            assert (length_local == expected_pt[0])
-            else $fatal("[%0t] Test failed: pt[0] = %0h, expected = %0h", $time, length_local, expected_pt[0]);
-
-            for (int i = 1; i <= length_local; i = i + 1) begin
-                assert (pt_mem[i] == expected_pt[i])
-                else $fatal("[%0t] Test failed: pt[%0d] = %0h, expected = %0h", $time, i, pt_mem[i], expected_pt[i]);
+            // verify memory contents
+            $display("[%0t] prga writes complete, verifying memory", $time);
+            for (int i = 0; i <= length; i = i + 1) begin
+                if (pt_mem[i] != expected_pt_mem[i]) begin
+                    err = 1'b1;
+                    $display("[%0t] Error: pt_mem content wrong.", $time);
+                    $display("pt_mem[%0d] = %0h, expected = %0h", i, pt_mem[i], expected_pt_mem[i]);
+                    $stop;
+                end
+                @(posedge clk);
             end
 
-            assert (rdy == 1'b1)
-            else $fatal("[%0t] Test failed. rdy not asserted after completion.", $time);
+            $display("[%0t] Memory verification complete", $time);
 
+            // --------------------------------------------------------------------------------------------
+
+            // check wren == 0
+            if (s_wren != 1'b0 || pt_wren != 0) begin
+                err = 1'b1;
+                $display("[%0t] Error: wren is not deasserted after prga is complete.", $time);
+                $stop;
+            end
+
+            // check rdy == 1
+            if (rdy != 1'b1) begin
+                err = 1'b1;
+                $display("[%0t] Error: rdy is not asserted after prga is complete.", $time);
+                $stop;
+            end
+
+            // check if wren and rdy maintain their values after 5 cycles
             repeat (5) @(posedge clk);
-            $display("[%0t] Waiting for 5 cycles", $time);
-
-            assert (rdy == 1'b1)
-            else $fatal("[%0t] Test failed. rdy not asserted after completion.", $time);
-
-            $display("[%0t] Attempt %0d complete.", $time, attempt);
-            // $stop;
+            if (s_wren != 1'b0 || pt_wren != 0) begin
+                err = 1'b1;
+                $display("[%0t] Error: wren is not deasserted 5 cycles after prga is complete.", $time);
+                $stop;
+            end
+            if (rdy != 1'b1) begin
+                err = 1'b1;
+                $display("[%0t] Error: rdy is not asserted 5 cycles after prga is complete.", $time);
+            end
         end
 
-        $display("\n[%0t] TEST PASSED", $time);
-        $stop;
+        // tests complete
+        if (err != 1'b0) begin
+            $display("\n[%0t] Test complete. There were failing tests.", $time);
+            $stop;
+        end else begin
+            $display("\n[%0t] Test complete. All tests passed.", $time);
+            $stop;
+        end
     end
 
 endmodule: tb_rtl_prga

@@ -1,177 +1,220 @@
+// This is a systemverilog module that performs the third step of
+// ARC4 decryption (running the pseudo-random generation algorithm)
+
+`timescale 1ps / 1ps
+
 module prga(
-    input logic clk,
-    input logic rst_n,
-    input logic en,
-    output logic rdy,
-    input logic [23:0] key,
+    input  logic        clk,
+    input  logic        rst_n,
+    input  logic        en,
+    output logic        rdy,
+    input  logic [23:0] key,
 
     output logic [7:0] s_addr,
-    input logic [7:0] s_rddata,
+    input  logic [7:0] s_rddata,
     output logic [7:0] s_wrdata,
-    output logic s_wren,
+    output logic       s_wren,
 
     output logic [7:0] ct_addr,
-    input logic [7:0] ct_rddata,
+    input  logic [7:0] ct_rddata,
 
     output logic [7:0] pt_addr,
-    input logic [7:0] pt_rddata,
+    input  logic [7:0] pt_rddata,
     output logic [7:0] pt_wrdata,
-    output logic pt_wren
+    output logic       pt_wren
     );
 
     // state declaration
     typedef enum logic [3:0] {
         READY,
+        SIGNAL_LENGTH,
         READ_LENGTH,
+        SIGNAL_I,
         READ_I,
+        CALCULATE_J,
+        SIGNAL_J,
         READ_J,
         WRITE_I,
         WRITE_J,
-        READ_IJ_K,
+        SIGNAL_I_PLUS_J_AND_CT_K,
         WRITE_K,
         WRITE_LENGTH,
         RESET
     } state_t;
 
-    state_t currState, nextState;
+    state_t curr_state, next_state;
 
-    // counters and registers
-    logic [7:0] i, j, k, length, new_j, temp_i, temp_j;
+    // counters to keep track of i, j, and k
+    logic [7:0] i, j, k;
+
+    // registers for storing length, s[i], s[j]
+    logic [7:0] length, s_i, s_j;
 
     // next state transition
     always_ff @(posedge clk) begin
         if (!rst_n) begin
-            currState <= RESET;
+            curr_state <= RESET;
         end else begin
-            currState <= nextState;
+            curr_state <= next_state;
         end
     end
 
     // state transition logic
     always_comb begin
-        case (currState)
+        // hold current state by default
+        next_state = curr_state;
+
+        case (curr_state)
 
             // wait for en input in READY state
             READY: begin
-                if (en) nextState = READ_LENGTH;
-                else nextState = READY;
+                if (en) next_state = SIGNAL_LENGTH;
+                else next_state = READY;
             end
 
-            // send signal to read the message length, move to READ_I
+            // send signal to read message length, move to READ_LENGTH
+            SIGNAL_LENGTH: begin
+                next_state = READ_LENGTH;
+            end
+
+            // read ct[0], move to SIGNAL_I
             READ_LENGTH: begin
-                nextState = READ_I;
+                next_state = SIGNAL_I;
             end
 
-            // send signal to read s[i], move to READ_J
+            // send signal to read s[i], move to READ_I
+            SIGNAL_I: begin
+                next_state = READ_I;
+            end
+
+            // read s[i], move to CALCULATE_J
             READ_I: begin
-                nextState = READ_J;
+                next_state = CALCULATE_J;
             end
 
-            // read s[i], send signal to read s[j], move to WRITE_I
+            // calculate j, move to SIGNAL_J
+            CALCULATE_J: begin
+                next_state = SIGNAL_J;
+            end
+
+            // send signal to read s[j], move to READ_J
+            SIGNAL_J: begin
+                next_state = READ_J;
+            end
+
+            // read s[j], move to WRITE_I
             READ_J: begin
-                nextState = WRITE_I;
+                next_state = WRITE_I;
             end
 
-            // read s[i], calculate j, send signal to write s[i], move to WRITE_J
+            // send signal to write s[i], move to WRITE_J
             WRITE_I: begin
-                nextState = WRITE_J;
+                next_state = WRITE_J;
             end
 
-            // send signal to write s[j], move to READ_IJ
+            // send signal to write s[j], move to SIGNAL_I_PLUS_J_AND_CT_K
             WRITE_J: begin
-                nextState = READ_IJ_K;
+                next_state = SIGNAL_I_PLUS_J_AND_CT_K;
             end
 
             // send signal to read s[s[i] + s[j]], and ct[k], move to WRITE_K
-            READ_IJ_K: begin
-                nextState = WRITE_K;
+            SIGNAL_I_PLUS_J_AND_CT_K: begin
+                next_state = WRITE_K;
             end
 
-            // read s[s[i] + s[j]] and ct[k], calculate pt and send signal to write pt[k], check if k is length of message, if not, repeat cycle from READ_I
+            // calculate pt[k] and send signal to write pt[k]
+            // check if k is length of message, if not, repeat cycle from SIGNAL_I
             WRITE_K: begin
-                if (k == length) nextState = WRITE_LENGTH;
-                else nextState = READ_I;
+                if (k == length) next_state = WRITE_LENGTH;
+                else next_state = SIGNAL_I;
             end
 
             // send signal to write message_length to pt[0], move to READY
             WRITE_LENGTH: begin
-                nextState = READY;
+                next_state = READY;
             end
 
             // stop any running process and get ready
             RESET: begin
-                nextState = READY;
+                next_state = READY;
             end
 
-            default: nextState = READY;
+            default: ;
         endcase
     end
 
     // counter logic
     always_ff @(posedge clk) begin
         if (!rst_n) begin
-            i <= 8'd0;
+            // reset all counters and registers
+            i <= 8'd1;
             j <= 8'd0;
             k <= 8'd1;
             length <= 8'd0;
-            temp_i <= 8'd0;
-            temp_j <= 8'd0;
+            s_i <= 8'd0;
+            s_j <= 8'd0;
         end else begin
-            case (currState)
+            case (curr_state)
 
-                // increment i, send signal to read length
-                READ_LENGTH: begin
-                    i <= (i + 8'd1) & 8'hff;
+                // reset all counters
+                READY: begin
+                    i <= 8'd1;
+                    j <= 8'd0;
+                    k <= 8'd1;
                 end
 
-                // ct_rddata now contains length, read into length, send signal to read s[i]
-                READ_I: begin
+                // send signal to read length
+                SIGNAL_LENGTH: ;
+
+                // ct_rddata now contains length, read into length
+                READ_LENGTH: begin
                     length <= ct_rddata;
                 end
 
-                // s_rddata now contains s[i], read into temp_i, update j to new_j, send signal to read s[j]
+                // send signal to read s[i]
+                SIGNAL_I: ;
+
+                // s_rddata now contains s[i], read into s_i
+                READ_I: begin
+                    s_i <= s_rddata;
+                end
+
+                // calculate j
+                CALCULATE_J: begin
+                    j <= (j + s_i) & 8'hff;
+                end
+
+                // send signal to read s[j]
+                SIGNAL_J: ;
+
+                // s_rddata now contains s[j], read into data_j
                 READ_J: begin
-                    temp_i <= s_rddata;
-                    j <= new_j;
+                    s_j <= s_rddata;
                 end
 
-                // s_rddata now contains s[j], read into temp_j
-                WRITE_I: begin
-                    temp_j <= s_rddata;
-                end
+                // send signal to write to s[i]
+                WRITE_I: ;
 
-                // update i
-                WRITE_J: begin
-                    i <= (i + 8'd1) & 8'hff;
-                end
+                // send signal to write to s[j]
+                WRITE_J: ;
 
-                // send signal to read s[s[i] + s[j]] and pt[k]
-                READ_IJ_K: ;
+                // send signal to read s[s[i] + s[j]] and ct[k]
+                SIGNAL_I_PLUS_J_AND_CT_K: ;
 
-                // s_rddata now contains s[s[i] + s[j]] and ct_rddata now contains ct[k], calculate pt[k] combinationally, update k
+                // s_rddata now contains s[s[i] + s[j]] and ct_rddata now contains ct[k]
+                // calculate pt[k] combinationally and write to pt[k]
+                // increment i and k
                 WRITE_K: begin
                     k <= k + 8'd1;
+                    i <= (i + 8'd1) & 8'hff;
                 end
 
                 // send signal to write length to pt[0]
                 WRITE_LENGTH: ;
 
-                default: begin
-                    i <= 8'd0;
-                    j <= 8'd0;
-                    k <= 8'd1;
-                    length <= 8'd0;
-                    temp_i <= 8'd0;
-                    temp_j <= 8'd0;
-                end
+                default: ;
             endcase
         end
-    end
-
-    // new_j logic (only valid in READ_J state)
-    always_comb begin
-        if (currState == READ_J) new_j = (j + s_rddata) & 8'hff;
-        else new_j = 8'd0;
     end
 
     // output logic
@@ -186,7 +229,7 @@ module prga(
         pt_wrdata = 8'b0; // value does not matter
         pt_wren   = 1'b0;
 
-        case (currState)
+        case (curr_state)
 
             // assert rdy
             READY: begin
@@ -194,38 +237,49 @@ module prga(
             end
 
             // send signal to read ct[0]
-            READ_LENGTH: begin
+            SIGNAL_LENGTH: begin
                 ct_addr = 8'b0;
             end
 
+            // ct_rddata now contains length, read into length
+            READ_LENGTH: ;
+
             // send signal to read s[i]
-            READ_I: begin
+            SIGNAL_I: begin
                 s_addr = i;
             end
 
-            // send signal to read s[new_j]
-            READ_J: begin
-                s_addr = new_j;
+            // s_rddata now contains s[i], read into s_i
+            READ_I: ;
+
+            // calculate j
+            CALCULATE_J: ;
+
+            // send signal to read s[j]
+            SIGNAL_J: begin
+                s_addr = j;
             end
 
-            // send signal to write s[i] with s[new_j]
+            // s_rddata now caitains s[j], read into s_j
+            READ_J: ;
+
+            // send signal to write s[i] with s_j
             WRITE_I: begin
                 s_addr = i;
-                // s_wrdata = temp_j; // temp_j is not initialised yet (will be next cycle)
-                s_wrdata = s_rddata; // this is s[j]
+                s_wrdata = s_j;
                 s_wren = 1'b1;
             end
 
-            // send signal to write s[j] with s[i] (by this time, j = new_j, and temp_i = s[i])
+            // send signal to write s[j] with s_i
             WRITE_J: begin
                 s_addr = j;
-                s_wrdata = temp_i;
+                s_wrdata = s_i;
                 s_wren = 1'b1;
             end
 
             // send signal to read s[(s[i] + s[j]) mod 256] and to read ct[k]
-            READ_IJ_K: begin
-                s_addr = (temp_i + temp_j) & 8'hff;
+            SIGNAL_I_PLUS_J_AND_CT_K: begin
+                s_addr = (s_i + s_j) & 8'hff;
                 ct_addr = k;
             end
 
@@ -243,16 +297,7 @@ module prga(
                 pt_wren = 1'b1;
             end
 
-            default: begin
-                rdy       = 1'b0;
-                s_addr    = 8'b0; // value does not matter
-                s_wrdata  = 8'b0; // value does not matter
-                s_wren    = 1'b0;
-                ct_addr   = 8'b0; // value does not matter
-                pt_addr   = 8'b0; // value does not matter
-                pt_wrdata = 8'b0; // value does not matter
-                pt_wren   = 1'b0;
-            end
+            default: ;
         endcase
     end
 
