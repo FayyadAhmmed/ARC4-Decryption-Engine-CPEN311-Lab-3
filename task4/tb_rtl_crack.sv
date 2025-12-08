@@ -1,29 +1,22 @@
+// Testbench to test crack rtl
+
 `timescale 1ps / 1ps
 
 module tb_rtl_crack();
 
+    // error signal
+    logic err;
+
     // DUT signals
-    logic clk;
-    logic rst_n;
-    logic en;
-    logic rdy;
+    logic        clk;
+    logic        rst_n;
+    logic        en;
+    logic        rdy;
     logic [23:0] key;
-    logic key_valid;
-    logic [7:0] ct_addr;
-    logic [7:0] ct_rddata;
+    logic        key_valid;
 
-    // ciphertext arrays
-    logic [7:0] ct1 [256];
-    logic [7:0] ct2 [256];
-
-    // ct memory model
-    logic [7:0] ct_mem [256];
-
-    // test variables
-    int attempt;
-    int i;
-    int write_len;
-    logic [7:0] length_local;
+    logic [7:0]  ct_addr;
+    logic [7:0]  ct_rddata;
 
     // instantiate DUT
     crack DUT (
@@ -43,94 +36,114 @@ module tb_rtl_crack();
         forever #10 clk = !clk;
     end
 
-    // drive ct_rddata from ct_mem using ct_addr from DUT
+    // ct_mem model
+    logic [7:0] ct_mem [256];
     always_ff @(posedge clk) begin
         ct_rddata <= ct_mem[ct_addr];
     end
 
+    // test cyphertexts
+    logic [7:0] ct1 [256];
+    logic [7:0] ct2 [256];
+
+    // test variables
+    logic [7:0] length;
+
     // test
     initial begin
-        // load ciphertext files
+        // read test cyphertexts
         $readmemh("test3.memh", ct1);
         $readmemh("test4.memh", ct2);
 
+        // begin test
+        err   = 1'b0;
+        rst_n = 1'b1;
+        en    = 1'b0;
+        $display("[%0t] Testing crack", $time);
+        @(posedge clk);
+
         // test3 then test4
-        for (attempt = 1; attempt <= 2; attempt = attempt + 1) begin
-            $display("\n[%0t] Testing crack, attempt %0d:", $time, attempt);
+        for (int test = 1; test <= 2; test++) begin
+            $display("\n[%0t] Testing crack, test #%0d:", $time, test);
 
-            // select and load ciphertext into ct_mem
-            if (attempt == 1) begin
-                write_len = ct1[0];
-                for (i = 0; i <= write_len; i = i + 1) begin
-                    ct_mem[i] = ct1[i];
-                end
-                for (i = write_len + 1; i < 256; i = i + 1) ct_mem[i] = 8'h00;
-            end else begin
-                write_len = ct2[0];
-                for (i = 0; i <= write_len; i = i + 1) begin
-                    ct_mem[i] = ct2[i];
-                end
-                for (i = write_len + 1; i < 256; i = i + 1) ct_mem[i] = 8'h00;
-            end
+            // select cyphertext
+            case (test)
+                1: ct_mem = ct1;
+                2: ct_mem = ct2;
+                default: ;
+            endcase
 
-            // reset
+            // hold reset for 5 cycles
             rst_n = 1'b0;
-            en    = 1'b0;
-            key_valid = 1'b0;
-            $display("[%0t] Resetting DUT", $time);
+            $display("[%0t] Resetting", $time);
             repeat (5) @(posedge clk);
             rst_n = 1'b1;
 
-            // wait until dut is ready
+            // wait until rdy asserted
             wait (rdy == 1'b1);
             $display("[%0t] DUT ready after reset", $time);
-            repeat (5) @(posedge clk);
-            assert (rdy == 1'b1)
-            else $fatal("Test failed. rdy does not hold after reset.");
 
-            // start cracking
+            // check if rdy holds after 5 cycles
+            repeat (5) @(posedge clk);
+            if (rdy != 1'b1) begin
+                err = 1'b1;
+                $display("[%0t] Error: rdy does not hold 5 cycles after reset.", $time);
+                $stop;
+            end
+
+            // start crack (hold en for one cycle)
             en = 1'b1;
             $display("[%0t] Starting crack (asserted en)", $time);
             @(posedge clk);
             en = 1'b0;
 
-            // wait for rdy to be deasserted, then wait until rdy again
-            repeat (100) @(posedge clk);
+            // wait for one cycle, then wait until crack completes
+            @(posedge clk);
+            $display("crack running...");
             wait (rdy == 1'b1);
 
-            if (key_valid != 1'b1) begin
-                $fatal("[%0t] Attempt: %0d Key not found", $time, attempt);
-            end
+            // crack complete
+            $display("[%0t] crack complete", $time);
 
-            $display("[%0t] Key found: %06h", $time, key);
-            repeat (20) @(posedge clk);
+            // check whether key is valid
+            case (key_valid)
+                0: begin
+                    err = 1'b1;
+                    $display("[%0t] Error: key not found.", $time);
+                    $stop;
+                end
 
-            length_local = DUT.pt.altsyncram_component.m_default.altsyncram_inst.mem_data[8'd0];
-            $display("[%0t] Captured plaintext length = %0d", $time, length_local);
+                1: $display("[%0t] Key found: %06h", $time, key);
 
-            // sanity check length
-            if (length_local == 8'd0) begin
-                $fatal("[%0t] Test failed: captured plaintext length is zero.", $time);
-            end
+                default: ;
+            endcase
 
-            // verify that all bytes 0..length_local are printable ASCII (0x20..0x7E)
-            for (i = 0; i <= length_local; i = i + 1) begin
-                logic [7:0] b;
-                b = DUT.pt.altsyncram_component.m_default.altsyncram_inst.mem_data[i];
-                if (!(b >= 8'h20 && b <= 8'h7e)) begin
-                    $fatal("[%0t] Test failed: pt[%0d] = %0h is not printable ASCII (expected 20..7E).", $time, i, b);
+            length = ct_mem[0];
+
+            // verify whether pt_mem contents are valid ASCII (0x20...0x7E)
+            $display("[%0t] Verifying pt_mem contents", $time);
+            for (int i = 1; i <= length; i++) begin
+                if (!(DUT.pt.altsyncram_component.m_default.altsyncram_inst.mem_data[i] >= 8'h20 && DUT.pt.altsyncram_component.m_default.altsyncram_inst.mem_data[i] <= 8'h7e)) begin
+                    err = 1'b1;
+                    $display("[%0t] Error: pt_mem content not valid ASCII.", $time);
+                    $display("pt_mem[%0d] = %0h (expected 20...7E).", i, DUT.pt.altsyncram_component.m_default.altsyncram_inst.mem_data[i]);
                 end
             end
 
-            $display("[%0t] Attempt %0d passed: plaintext bytes are printable ASCII.", $time, attempt);
-            $stop;
+            $display("[%0t] Memory verification complete", $time);
 
-            // wait a few cycles before next attempt
+            // wait before next test
             repeat (10) @(posedge clk);
         end
 
-        $display("\n[%0t] ALL TESTS PASSED", $time);
-        $stop;
+        // tests complete
+        if (err != 1'b0) begin
+            $display("\n[%0t] Test complete. There were failing tests.", $time);
+            $stop;
+        end else begin
+            $display("\n[%0t] Test complete. All tests passed.", $time);
+            $stop;
+        end
     end
 
 endmodule: tb_rtl_crack

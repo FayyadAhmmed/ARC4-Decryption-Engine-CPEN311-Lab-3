@@ -1,68 +1,135 @@
+// Testbench to test task4 synthesis
+
 `timescale 1ps / 1ps
 
 module tb_syn_task4();
 
-// Your testbench goes here.
+// error signal
+    logic err;
 
-    logic CLOCK_50;
+    // DUT signals
+    logic       clk;
     logic [3:0] KEY;
     logic [9:0] SW;
-        logic [6:0] HEX0, HEX1, HEX2, HEX3, HEX4, HEX5;
-        logic [9:0] LEDR;
+    logic [6:0] HEX0;
+    logic [6:0] HEX1;
+    logic [6:0] HEX2;
+    logic [6:0] HEX3;
+    logic [6:0] HEX4;
+    logic [6:0] HEX5;
+    logic [9:0] LEDR;
 
-    task4 dut(
-        .CLOCK_50(CLOCK_50),
-        .KEY(KEY),
-        .SW(SW),
-        .HEX0(HEX0),
-        .HEX1(HEX1),
-        .HEX2(HEX2),
-        .HEX3(HEX3),
-        .HEX4(HEX4),
-        .HEX5(HEX5),
-        .LEDR(LEDR)
-    );
+    // instantiate DUT
+    task4 DUT (
+        .CLOCK_50 (clk),
+        .KEY      (KEY),
+        .SW       (SW),
+        .HEX0     (HEX0),
+        .HEX1     (HEX1),
+        .HEX2     (HEX2),
+        .HEX3     (HEX3),
+        .HEX4     (HEX4),
+        .HEX5     (HEX5),
+        .LEDR     (LEDR)
+        );
 
-    //clock
+    // clock
     initial begin
-        CLOCK_50 = 1'b0;
-        forever #10 CLOCK_50 = !CLOCK_50;
+        clk = 1'b0;
+        forever #10 clk = !clk;
     end
 
     //test
     initial begin
-        $readmemh("test3.memh",dut.\ct|altsyncram_component|auto_generated|altsyncram1|ram_block3a0 .ram_core0.ram_core0.mem);
-        //reset
-        KEY[3] = 1'b0;
-        @(posedge CLOCK_50);
-        KEY[3] = 1'b1;
-        repeat (100) @(posedge CLOCK_50);
+        // test1
 
-        wait(LEDR[0] == 1'b1);
-        //since we cannot check internal signals in syn tb, we check our 7seg display if it is ouputting dashes or numbers. If outputting dash, it means that we don't have the key so it failed.
-        if(HEX0 == 7'b011_1111) begin
-            $display("TEST 1 FAILED");
+        // load test cyphertext
+        #10; // delay to avoid interfering with altsyncram initial block
+        $readmemh("test3.memh",DUT.\ct|altsyncram_component|auto_generated|altsyncram1|ram_block3a0 .ram_core0.ram_core0.mem);
+
+        // begin test
+        err = 1'b0;
+        KEY = 4'b1111;
+        SW  = 10'b0000000000;
+        $display("[%0t] Testing task4, test #1", $time);
+        @(posedge clk);
+
+        // hold reset for 5 cycles
+        KEY[3] = 1'b0;
+        $display("[%0t] Resetting", $time);
+        repeat (5) @(posedge clk);
+        KEY[3] = 1'b1;
+
+        // wait until rdy asserted
+        wait (LEDR[0] == 1'b1);
+        @(posedge clk);
+        $display("[%0t] Resetting done. Checking key.", $time);
+
+        //checking if key is valid (expected key is 0'h000001)
+        if (!(HEX5 == 7'b1000000 && // 0
+              HEX4 == 7'b1000000 && // 0
+              HEX3 == 7'b1000000 && // 0
+              HEX2 == 7'b1000000 && // 0
+              HEX1 == 7'b1000000 && // 0
+              HEX0 == 7'b1111001    // 1
+            )) begin
+            err = 1'b1;
+            $display("[%0t] Error: key is wrong.", $time);
+            $display("Key is %0h %0h %0h %0h %0h %0h, expected %0h %0h %0h %0h %0h %0h",
+                HEX5, HEX4, HEX3, HEX2, HEX1, HEX0, 7'b1000000, 7'b1000000, 7'b1000000, 7'b1000000, 7'b1000000, 7'b1111001);
         end else begin
-            $display("TEST 1 PASSED, Key is ");
-            $display("%h%h%h%h%h%h", HEX5,HEX4,HEX3,HEX2,HEX1,HEX0);
+            $display("[%0t] Test 1 passed", $time);
         end
 
-        //TEST 2
-        $readmemh("test4.memh",dut.\ct|altsyncram_component|auto_generated|altsyncram1|ram_block3a0 .ram_core0.ram_core0.mem);
-        KEY[3] = 1'b0;
-        @(posedge CLOCK_50);
-        KEY[3] = 1'b1;
-        repeat (100) @(posedge CLOCK_50);
+        repeat (100) @(posedge clk);
 
-        wait(LEDR[0] == 1'b1);
-        //since we cannot check internal signals in syn tb, we check our 7seg display if it is ouputting dashes or numbers. If outputting dash, it means that we don't have the key so it failed
-        if(HEX0 == 7'b011_1111) begin
-            $display("TEST 2 FAILED");
+        // test2
+
+        // load test cyphertext
+        $readmemh("test4.memh",DUT.\ct|altsyncram_component|auto_generated|altsyncram1|ram_block3a0 .ram_core0.ram_core0.mem);
+
+        // begin test
+        err = 1'b0;
+        KEY = 4'b1111;
+        SW  = 10'b0000000000;
+        $display("\n[%0t] Testing task4, test #2", $time);
+        @(posedge clk);
+
+        // hold reset for 5 cycles
+        KEY[3] = 1'b0;
+        $display("[%0t] Resetting", $time);
+        repeat (5) @(posedge clk);
+        KEY[3] = 1'b1;
+
+        // wait until rdy asserted
+        wait (LEDR[0] == 1'b1);
+        @(posedge clk);
+        $display("[%0t] Resetting done. Checking key.", $time);
+
+        //checking if key is valid (expected key is 0'h000007)
+        if (!(HEX5 == 7'b1000000 && // 0
+              HEX4 == 7'b1000000 && // 0
+              HEX3 == 7'b1000000 && // 0
+              HEX2 == 7'b1000000 && // 0
+              HEX1 == 7'b1000000 && // 0
+              HEX0 == 7'b1111000    // 7
+            )) begin
+            err = 1'b1;
+            $display("[%0t] Error: key is wrong.", $time);
+            $display("Key is %0h %0h %0h %0h %0h %0h, expected %0h %0h %0h %0h %0h %0h",
+                HEX5, HEX4, HEX3, HEX2, HEX1, HEX0, 7'b1000000, 7'b1000000, 7'b1000000, 7'b1000000, 7'b1000000, 7'b1111000);
         end else begin
-            $display("TEST 2 PASSED, Key is ");
-            $display("%h%h%h%h%h%h", HEX5,HEX4,HEX3,HEX2,HEX1,HEX0);
+            $display("[%0t] Test 2 passed", $time);
         end
 
-        $stop;
+        // tests complete
+        if (err != 1'b0) begin
+            $display("\n[%0t] Test complete. There were failing tests.", $time);
+            $stop;
+        end else begin
+            $display("\n[%0t] Test complete. All tests passed.", $time);
+            $stop;
+        end
     end
+
 endmodule: tb_syn_task4
