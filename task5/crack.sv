@@ -1,4 +1,6 @@
 // This is a systemverilog module that runs ARC4 to decrypt a cyphertext
+// Modified from task4 to include key_init and key_step to allow higher level module to specify which keys to check
+// Modified from task4 to include ext_pt_addr and exp_pt_rddata to allow higher level module to read local pt_mem
 
 `timescale 1ps / 1ps
 `include "../task3/arc4.sv"
@@ -11,6 +13,12 @@ module crack(
     output logic [23:0] key,
     output logic        key_valid,
 
+    input  logic [23:0] key_init,
+    input  logic [23:0] key_step,
+
+    input  logic [7:0]  ext_pt_addr,
+    output logic [7:0]  ext_pt_rddata,
+
     output logic [7:0]  ct_addr,
     input  logic [7:0]  ct_rddata
     );
@@ -22,6 +30,10 @@ module crack(
     logic [7:0] pt_wrdata, arc4_pt_wrdata;               // wrdata
     logic       pt_wren,   arc4_pt_wren;                 // wren
     logic [7:0] pt_rddata;                               // rddata
+
+    // register to determine whether key has wrapped
+    logic [23:0] key_next;
+    assign key_next = key + key_step;
 
     // state declaration
     typedef enum logic [3:0] {
@@ -115,7 +127,7 @@ module crack(
             // if current character is the last character, the key is valid, move to FOUND
             CHECK_PT: begin
                 if (!(pt_rddata >= 8'h20 && pt_rddata <= 8'h7e)) begin // key invalid
-                    if (key == 24'hffffff) next_state = READY;         // keys exhausted, key not found
+                    if (key_next < key) next_state = READY;            // keys exhausted, key not found
                     else next_state = INCREMENT_KEY;                   // move to next key
                 end else begin                                         // current character valid
                     if (i == length) next_state = FOUND;               // last character valid, key found
@@ -148,10 +160,10 @@ module crack(
                     i <= 8'd1;
                 end
 
-                // send signal to read length, deassert key_valid, reset key
+                // send signal to read length, deassert key_valid, set key to key_init
                 SIGNAL_LENGTH: begin
                     key_valid <= 1'b0;
-                    key <= 24'h000000;
+                    key <= key_init;
                 end
 
                 // ct_rddata now contains length, read into length
@@ -159,9 +171,9 @@ module crack(
                     length <= ct_rddata;
                 end
 
-                // increment the key, reset i
+                // increment the key by key_step, reset i
                 INCREMENT_KEY: begin
-                    key <= key + 24'h000001;
+                    key <= key + key_step;
                     i <= 8'd1;
                 end
 
@@ -194,12 +206,15 @@ module crack(
         pt_addr   = 8'b0;
         pt_wrdata = 8'b0;
         pt_wren   = 1'b0;
+        ext_pt_rddata = 8'b0;
 
         case (curr_state)
 
-            // assert rdy
+            // assert rdy, let external driver access local pt_mem
             READY: begin
                 rdy = 1'b1;
+                pt_addr = ext_pt_addr;
+                ext_pt_rddata = pt_rddata;
             end
 
             // send signal to read ct[0]

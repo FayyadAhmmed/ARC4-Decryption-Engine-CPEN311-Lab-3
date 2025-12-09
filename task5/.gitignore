@@ -15,3 +15,5 @@ incremental_db/
 simulation/
 output_files/
 .DS_Store
+Modelsim/
+Quartus/
